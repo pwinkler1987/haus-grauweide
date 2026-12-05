@@ -1,0 +1,117 @@
+# Baut die iOS-App auf einem Mac von GitHub und lädt sie zu TestFlight hoch.
+#
+# Starten: GitHub → Actions → "iOS → TestFlight" → "Run workflow"
+#          (bei "Use workflow from" den Branch mit der App wählen).
+#
+# Einmalig nötige Secrets (Settings → Secrets and variables → Actions):
+#   ASC_KEY_ID        Key-ID des App-Store-Connect-API-Schlüssels
+#   ASC_ISSUER_ID     Issuer-ID (steht über der Schlüsselliste)
+#   ASC_KEY_P8        kompletter Inhalt der Datei AuthKey_XXXX.p8
+# Der Schlüssel braucht die Rolle "Admin", damit Xcode die Zertifikate
+# und Profile selbst anlegen darf.
+
+name: iOS → TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: "Build-Nummer (leer = wie im Xcode-Projekt)"
+        required: false
+        default: ""
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      SCHEME: App
+      PROJECT: ios/App/App.xcodeproj
+      ARCHIVE: ${{ github.workspace }}/build/App.xcarchive
+      KEY_PATH: ${{ github.workspace }}/build/AuthKey.p8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Secrets prüfen
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=0
+          for s in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            if [ -z "${!s}" ]; then echo "::error::Secret $s fehlt"; missing=1; fi
+          done
+          exit $missing
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Web-Build (Release-Werbung) und Capacitor-Sync
+        run: |
+          npm ci
+          npm run sync:release
+
+      - name: API-Schlüssel ablegen
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p build
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY_PATH"
+
+      - name: Version anzeigen
+        run: |
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showBuildSettings -configuration Release \
+            | grep -E ' (MARKETING_VERSION|CURRENT_PROJECT_VERSION|PRODUCT_BUNDLE_IDENTIFIER) ='
+
+      - name: Archivieren
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          extra=()
+          if [ -n "$BUILD_NUMBER" ]; then extra+=("CURRENT_PROJECT_VERSION=$BUILD_NUMBER"); fi
+          xcodebuild archive \
+            -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            "${extra[@]}"
+
+      - name: Exportieren und zu TestFlight hochladen
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE" \
+            -exportOptionsPlist ios/ExportOptions-ci.plist \
+            -exportPath build/export \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          echo "Hochgeladen. Der Build erscheint nach der Verarbeitung (10–30 Min.) in App Store Connect unter TestFlight." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Schlüssel löschen
+        if: always()
+        run: rm -f "$KEY_PATH"
