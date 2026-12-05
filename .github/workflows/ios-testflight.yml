@@ -34,7 +34,7 @@ jobs:
       ARCHIVE: ${{ github.workspace }}/build/App.xcarchive
       KEY_PATH: ${{ github.workspace }}/build/AuthKey.p8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Secrets prüfen
         env:
@@ -52,12 +52,12 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -78,10 +78,10 @@ jobs:
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showBuildSettings -configuration Release \
             | grep -E ' (MARKETING_VERSION|CURRENT_PROJECT_VERSION|PRODUCT_BUNDLE_IDENTIFIER) ='
 
+      # Ohne Signatur archivieren: Eine Entwicklungs-Signatur bräuchte ein
+      # registriertes iPhone. Signiert wird erst beim Export (App-Store-Profil).
       - name: Archivieren
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           extra=()
@@ -90,11 +90,7 @@ jobs:
             -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$ARCHIVE" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            CODE_SIGN_STYLE=Automatic \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             "${extra[@]}"
 
       - name: Exportieren und zu TestFlight hochladen
