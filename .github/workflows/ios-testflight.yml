@@ -99,6 +99,19 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             "${extra[@]}"
 
+      # Vorgefertigte Bibliotheken (z. B. Google Mobile Ads) bringen eine
+      # Signatur ihres Herstellers mit. Die wird entfernt, damit der Export
+      # alles einheitlich mit dem eigenen Verteilungszertifikat signiert.
+      - name: Fremde Signaturen im Archiv entfernen
+        run: |
+          APP="$ARCHIVE/Products/Applications/App.app"
+          shopt -s nullglob
+          for fw in "$APP"/Frameworks/*.framework "$APP"/Frameworks/*.dylib; do
+            echo "Entferne Signatur: $(basename "$fw")"
+            codesign --remove-signature "$fw" || true
+            rm -rf "$fw/_CodeSignature"
+          done
+
       - name: Eigenes Zertifikat und Profil installieren (Weg B)
         id: manual
         env:
